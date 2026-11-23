@@ -428,8 +428,14 @@ function trimCart(cart) {
     auth.busy = true; acct.note = ''; renderStart();
     sb.auth.updateUser({ password: pw }).then(function (r) {
       auth.busy = false;
+      if (r && r.error && /session/i.test(r.error.message || '')) {
+        /* The sign-in from the reset link is gone (link expired or already used): start over from the sign-in screen. */
+        var note = 'This reset link has expired or was already used. Tap "Forgot password?" to get a new one.';
+        if (sb) sb.auth.signOut({ scope: 'local' }).catch(function () {}).then(function () { signedOut(note); }); else signedOut(note);
+        return;
+      }
       if (r && r.error) acct.note = authError(r.error);
-      else { auth.recovering = false; acct.note = ''; }
+      else { auth.recovering = false; acct.note = ''; markClaim(); claimIfNeeded(); }
       renderStart();
     });
   }
@@ -593,7 +599,7 @@ function trimCart(cart) {
     }).then(function () {
       acct.checked = true;
       /* Another device signed in after this one (and this one isn't signing in right now): sign out here. */
-      if (acct.state === 'signedin' && acct.device && acct.device.set && !acct.device.mine && !wantsClaim()) return replacedHere();
+      if (acct.state === 'signedin' && acct.device && acct.device.set && !acct.device.mine && !wantsClaim() && !auth.recovering) return replacedHere();
       if (screen === 'start' || !canUse()) renderStart();
     });
   }
