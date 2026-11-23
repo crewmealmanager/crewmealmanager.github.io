@@ -129,6 +129,12 @@
   .dlg p{margin:0 0 16px;font-size:17px}
   .dlg .grid2{grid-template-columns:1fr 1fr}
   @media (min-width:600px){.dlg-back{align-items:center}}
+  .sp-title{margin:0 0 12px;font-size:17px;font-weight:800}
+  .spgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;max-height:55vh;overflow-y:auto}
+  .spgrid button{min-height:46px;border-radius:10px;border:1px solid #cfd5dc;background:#fff;color:var(--ink);font:inherit;font-size:16px;font-weight:800;letter-spacing:.03em;cursor:pointer}
+  .spgrid button:active{background:var(--ok-bg)}
+  .spgrid button.other{grid-column:1/-1;font-weight:700;font-size:15px;color:var(--muted)}
+  .sp-row .spfixed{flex:1;min-width:0;font-weight:800;font-size:16px;letter-spacing:.03em}
   /* two carts side by side */
   #carts{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start}
   @media (min-width:640px){#carts{grid-template-columns:1fr 1fr 1fr}}
@@ -188,6 +194,14 @@
       <button class="btn ghost small" id="dlg-no">Cancel</button>
       <button class="btn small" id="dlg-yes">Continue</button>
     </div>
+  </div>
+</div>
+
+<div class="dlg-back" id="sppick" hidden>
+  <div class="dlg" role="dialog" aria-modal="true" aria-label="Choose special meal">
+    <p class="sp-title">Choose special meal</p>
+    <div class="spgrid" id="spgrid"></div>
+    <button class="btn ghost small" id="sp-cancel">Cancel</button>
   </div>
 </div>
 
@@ -772,8 +786,10 @@ function trimCart(cart) {
       '<button class="btn" data-act="generate" style="margin-top:10px">SAVE &amp; GENERATE CARTS</button></div>';
 
     if (f.generated) {
-      h += '<h2>Summary</h2><div id="summary"></div>';
-      h += '<h2>Carts</h2><div id="carts">' + f.carts.map(function (c, i) { return cartHTML(f, i); }).join('') + '</div>';
+      h += '<h2>Carts</h2><button class="btn ghost small" data-act="redistribute" style="margin-bottom:10px">Redistribute automatically</button>';
+      h += '<div id="carts">' + f.carts.map(function (c, i) { return cartHTML(f, i); }).join('') + '</div>';
+      h += '<button class="btn" data-act="done" id="donebtn">DONE</button>';
+      h += '<div id="sumwrap"' + (f.done === false ? ' hidden' : '') + '><h2>Summary</h2><div id="summary"></div></div>';
     }
     app.innerHTML = h;
     refresh(true);
@@ -905,7 +921,6 @@ function trimCart(cart) {
     });
     h += '</table>';
     h += '</div>';
-    h += '<button class="btn ghost" data-act="redistribute">Redistribute automatically</button>';
     return h;
   }
 
@@ -1075,12 +1090,16 @@ function trimCart(cart) {
       else go();
       return;
     }
-    if (act === 'addsp') {
-      var ci = +b.dataset.ci, cc = f.carts[ci];
-      cc.specials.push({ id: uid('s'), name: '', qty: 0 });
-      cc.specials[cc.specials.length - 1].qty = Math.min(1, specialMax(cc, cc.specials.length - 1));
-      if (f.autoMode) autoDistribute(f); else trimCart(cc);
-      touch(f); redrawCart(f, ci);
+    if (act === 'addsp') { openSpPicker(+b.dataset.ci); return; }
+    if (act === 'done') {
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      f.done = true; touch(f);
+      if (cloud.api) { clearTimeout(cloud.timers[f.id]); cloudWrite(f.id); }
+      var sw = document.getElementById('sumwrap'); if (sw) sw.hidden = false;
+      refresh(true);
+      b.textContent = 'SAVED ✓';
+      setTimeout(function () { var db = document.getElementById('donebtn'); if (db) db.textContent = 'DONE'; }, 1800);
+      if (sw) setTimeout(function () { sw.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
       return;
     }
     if (act === 'delsp') {
@@ -1088,6 +1107,27 @@ function trimCart(cart) {
       if (f.autoMode) autoDistribute(f);
       touch(f); redrawCart(f, c2); return;
     }
+  });
+
+  /* Special meal picker: tapping + Special Meal opens the list; tapping a code adds it to the cart. */
+  var spPick = document.getElementById('sppick'), spGrid = document.getElementById('spgrid'), spPickCi = -1;
+  spGrid.innerHTML = SP_NAMES.map(function (n) { return '<button type="button" data-sp="' + n + '">' + n + '</button>'; }).join('') +
+    '<button type="button" class="other" data-sp="__other">Other (type it)…</button>';
+  function openSpPicker(ci) { spPickCi = ci; spPick.hidden = false; }
+  function closeSpPicker() { spPick.hidden = true; spPickCi = -1; }
+  document.getElementById('sp-cancel').onclick = closeSpPicker;
+  spPick.addEventListener('click', function (e) {
+    if (e.target === spPick) return closeSpPicker();
+    var b = e.target.closest('[data-sp]'); if (!b) return;
+    var f = flight(), ci = spPickCi; closeSpPicker();
+    if (!f || !f.carts[ci]) return;
+    var cc = f.carts[ci], code = b.dataset.sp, other = code === '__other';
+    cc.specials.push({ id: uid('s'), name: other ? '' : code, manualName: other, qty: 0 });
+    var si = cc.specials.length - 1;
+    cc.specials[si].qty = Math.min(1, specialMax(cc, si));
+    if (f.autoMode) autoDistribute(f); else trimCart(cc);
+    touch(f); redrawCart(f, ci);
+    if (other) { var mi = document.querySelector('#cart-' + ci + ' input[data-f="spn"][data-si="' + si + '"]'); if (mi) mi.focus(); }
   });
 
   function redrawCartHeads(f, focusCi) {
@@ -1115,10 +1155,10 @@ function trimCart(cart) {
     var go = function () {
       while (f.carts.length < n) { var nc = newCart(), pm = f.carts[f.carts.length ^ 1]; if (pm && pm.rows) nc.rows = pm.rows; f.carts.push(nc); }
       f.carts.length = n;
-      f.generated = true; f.autoMode = true;
+      f.generated = true; f.autoMode = true; f.done = false;
       autoDistribute(f); touch(f);
       var y = window.scrollY; renderFlight(); window.scrollTo(0, y);
-      var s = document.getElementById('summary'); if (s) s.scrollIntoView({ block: 'start' });
+      var s = document.getElementById('carts'); if (s) s.scrollIntoView({ block: 'start' });
     };
     if (removedHasData) ask('Going to ' + n + ' carts removes ' + removed.length + ' cart(s), including their names and special meals. Continue?', 'Remove carts', go, true);
     else if (f.generated && !f.autoMode) ask('This will redistribute all standard meals and replace your manual changes. Special meals stay where they are.', 'Generate', go);
