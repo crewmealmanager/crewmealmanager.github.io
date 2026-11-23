@@ -664,7 +664,7 @@ function trimCart(cart) {
   }
   function onSession(event, session) {
     var user = session && session.user;
-    if (event === 'PASSWORD_RECOVERY') auth.recovering = true;
+    if (event === 'PASSWORD_RECOVERY') { auth.recovering = true; markClaim(); }
     if (user) {
       if (auth.recovering && acct.state === 'signedin' && acct.uid === user.id) { if (screen === 'start') renderStart(); return; }
       if (acct.state === 'signedin' && acct.uid === user.id && cloud.api) return; // token refresh or tab refocus
@@ -693,6 +693,8 @@ function trimCart(cart) {
   }
   function initAuth() {
     if (!CONFIGURED) return;
+    /* Opened from a password-reset email: this device is signing in, so it takes over as the account's device. */
+    if (/[?#&]type=recovery(&|$)/.test(location.search + location.hash)) { markClaim(); auth.recovering = true; }
     loadLib(function (ok) {
       if (!ok) return authUnavailable();
       try { sb = window.supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, { global: { headers: { 'x-device-id': deviceId } } }); } catch (e) { return authUnavailable(); }
