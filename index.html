@@ -811,7 +811,7 @@ function trimCart(cart) {
     refresh(true);
   }
 
-  var CART_NAMES = ['L3', 'R3', 'L3A', 'R3A', 'L4', 'R4', 'L4A', 'R4A', 'L4C', 'R4C', 'L5', 'R5', 'L5A', 'R5A', 'R5C', 'L2', 'R2', 'L2A', 'R2A'];
+  var CART_NAMES = ['L3', 'R3', 'L3A', 'R3A', 'L4', 'R4', 'L4A', 'R4A', 'L4C', 'R4C', 'L5', 'R5', 'L5A', 'R5A', 'R5C', 'L2', 'R2', 'L2A', 'R2A', 'BYHAND'];
   function cartNameHTML(f, i) {
     var c = f.carts[i], name = (c.name || '').trim().toUpperCase();
     var manual = !!c.manualName || (name !== '' && CART_NAMES.indexOf(name) < 0);
