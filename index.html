@@ -59,6 +59,9 @@
   .btn.ghost{background:#fff;color:var(--accent);border:1.5px solid var(--accent)}
   .btn.small{min-height:38px;font-size:14px}
   .btn.danger{background:var(--bad)}
+  .imgbtns{display:flex;gap:8px;margin:2px 0 18px}
+  .imgbtns .btn{flex:1;padding:0 8px}
+  .imgbtns .btn:disabled{opacity:.6}
   .hint{font-size:12px;color:var(--muted);margin:6px 2px 0}
   .err{font-size:13px;color:var(--bad);margin:10px 2px 0;font-weight:600}
   .notice{border-radius:12px;padding:8px 12px;font-size:13px;margin:0 0 8px;font-weight:600}
@@ -800,7 +803,9 @@ function trimCart(cart) {
       h += '<h2>Carts</h2><button class="btn ghost small" data-act="redistribute" style="margin-bottom:10px">Redistribute automatically</button>';
       h += '<div id="carts">' + f.carts.map(function (c, i) { return cartHTML(f, i); }).join('') + '</div>';
       h += '<button class="btn" data-act="done" id="donebtn">DONE</button>';
-      h += '<div id="sumwrap"' + (f.done === false ? ' hidden' : '') + '><h2>Summary</h2><div id="summary"></div></div>';
+      h += '<div id="sumwrap"' + (f.done === false ? ' hidden' : '') + '><h2>Summary</h2><div id="summary"></div>' +
+        '<div class="imgbtns"><button class="btn" data-act="dlimg">⬇ Download as image</button>' +
+        (canShareImage() ? '<button class="btn ghost" data-act="shareimg">Share image</button>' : '') + '</div></div>';
     }
     app.innerHTML = h;
     refresh(true);
@@ -876,6 +881,269 @@ function trimCart(cart) {
     return h;
   }
 
+  /* Status messages for the summary, shared by the screen and the downloadable image. */
+  function summaryNotices(f) {
+    var t = totals(f), a = allocatedTotals(f.carts), out = [];
+    var reqT = t.A + t.B + t.C;
+    var spT = f.carts.reduce(function (s, c) { return s + specialsTotal(c); }, 0);
+    var un = 0, ov = 0;
+    KEYS.forEach(function (k) { var d = t[k] - a[k]; if (d > 0) un += d; else ov -= d; });
+    if (ov > 0) out.push({ cls: 'bad', text: ov + ' more standard meal' + (ov === 1 ? ' is' : 's are') + ' in carts than requested. Lower cart quantities or redistribute.' });
+    if (un > 0) {
+      var cap = f.carts.reduce(function (s, c) { return s + Math.max(0, capOf(c) - cartTotal(c)); }, 0);
+      if (f.autoMode || cap === 0) out.push({ cls: 'bad', text: un + ' meal' + (un === 1 ? '' : 's') + ' unallocated — not enough cart space. Add carts or reduce quantities.' });
+      else out.push({ cls: 'warn', text: un + ' meal' + (un === 1 ? ' is' : 's are') + ' not in any cart yet. Add them manually or redistribute.' });
+    }
+    if (un === 0 && ov === 0 && reqT > 0) out.push({ cls: 'ok', text: 'All ' + reqT + ' standard meals are allocated.' });
+    var spReq = toInt(f.spmlTotal), spLeft = spReq - spT;
+    if (spReq > 0 && spLeft > 0) out.push({ cls: 'warn', text: spLeft + ' special meal' + (spLeft === 1 ? ' is' : 's are') + ' not in a cart yet. Add ' + (spLeft === 1 ? 'it' : 'them') + ' in the carts below.' });
+    if (spReq > 0 && spLeft < 0) out.push({ cls: 'bad', text: (-spLeft) + ' more special meal' + (spLeft === -1 ? ' is' : 's are') + ' in carts than the SPML total (' + spReq + ').' });
+    return out;
+  }
+
+  /* ---------- summary as a picture (for company phones where screenshots aren't allowed) ---------- */
+  var IMG_W = 720, IMG_P = 24, IMG_FONT = '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
+  var IC = { bg: '#f5f6f8', card: '#ffffff', ink: '#15202b', muted: '#6b7682', line: '#e3e6ea', accent: '#1d3557',
+    ok: '#1f8a4c', okBg: '#e8f5ee', bad: '#c62f2f', badBg: '#fdecec', warn: '#8a5a00', warnBg: '#fff4dc',
+    spBg: '#fff1d6', spInk: '#8a4b00', spLine: '#f3c77a' };
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function fnt(size, weight, style) { return (style ? style + ' ' : '') + (weight || 400) + ' ' + size + 'px ' + IMG_FONT; }
+  function niceDate(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); if (!m) return '';
+    return (+m[3]) + ' ' + MONTHS[+m[2] - 1] + ' ' + m[1];
+  }
+  function wrapText(ctx, text, maxW, maxLines) {
+    var lines = [], cur = '';
+    String(text || '').split(/\n/).forEach(function (para) {
+      para.split(/\s+/).filter(Boolean).forEach(function (w) {
+        var tryLine = cur ? cur + ' ' + w : w;
+        if (ctx.measureText(tryLine).width <= maxW) { cur = tryLine; return; }
+        if (cur) lines.push(cur);
+        cur = '';
+        for (var i = 0; i < w.length; i++) {           /* a single word wider than the space: break it */
+          if (cur && ctx.measureText(cur + w[i]).width > maxW) { lines.push(cur); cur = ''; }
+          cur += w[i];
+        }
+      });
+      if (cur) lines.push(cur);
+      cur = '';
+    });
+    if (!lines.length) lines = [''];
+    if (maxLines && lines.length > maxLines) {
+      lines = lines.slice(0, maxLines);
+      var l = lines[maxLines - 1];
+      while (l && ctx.measureText(l + '…').width > maxW) l = l.slice(0, -1);
+      lines[maxLines - 1] = l + '…';
+    }
+    return lines;
+  }
+  function rrect(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath(); ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function card(ctx, x, y, w, h) {
+    ctx.fillStyle = IC.card; rrect(ctx, x, y, w, h, 14); ctx.fill();
+    ctx.strokeStyle = IC.line; ctx.lineWidth = 1; ctx.stroke();
+  }
+  function hline(ctx, x1, x2, y) { ctx.fillStyle = IC.line; ctx.fillRect(x1, y, x2 - x1, 1); }
+  function txt(ctx, s, x, y, font, color, align) {
+    ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align || 'left'; ctx.fillText(s, x, y);
+  }
+
+  /* Draws the whole summary and returns its height. Run once on a tiny canvas to measure, then for real. */
+  function paintSummary(ctx, f) {
+    var W = IMG_W, P = IMG_P, X = P, CW = W - 2 * P, y;
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = IC.bg; ctx.fillRect(0, 0, W, 100000);
+
+    /* header */
+    ctx.fillStyle = IC.accent; ctx.fillRect(0, 0, W, 88);
+    txt(ctx, f.flightNumber || 'Flight', X, 45, fnt(28, 800), '#ffffff');
+    var sub = [niceDate(f.flightDate), 'Meal cart plan'].filter(Boolean).join(' · ');
+    txt(ctx, sub, X, 70, fnt(15, 500), 'rgba(255,255,255,.85)');
+    txt(ctx, 'Crew Meal Manager', W - P, 45, fnt(13, 700), 'rgba(255,255,255,.85)', 'right');
+    y = 88 + 18;
+
+    /* notices */
+    summaryNotices(f).forEach(function (n) {
+      ctx.font = fnt(14, 700);
+      var lines = wrapText(ctx, n.text, CW - 28);
+      var h = 18 + lines.length * 19;
+      ctx.fillStyle = IC[n.cls + 'Bg']; rrect(ctx, X, y, CW, h, 10); ctx.fill();
+      lines.forEach(function (l, i) { txt(ctx, l, X + 14, y + 23 + i * 19, fnt(14, 700), IC[n.cls]); });
+      y += h + 8;
+    });
+    y += 4;
+
+    /* totals table */
+    var t = totals(f), a = allocatedTotals(f.carts);
+    var spT = f.carts.reduce(function (s, c) { return s + specialsTotal(c); }, 0), spReq = toInt(f.spmlTotal);
+    var rows = KEYS.map(function (k) { return { label: k + ' · ' + cname(f, k), r: t[k], a: a[k] }; });
+    if (spReq > 0 || spT > 0) rows.push({ label: 'SPML', r: spReq, a: spT });
+    var rT = 0, aT = 0; rows.forEach(function (r) { rT += r.r; aT += r.a; });
+    rows.push({ label: 'Total', r: rT, a: aT, tot: true });
+    var IX = X + 18, R = X + CW - 18, cL = R, cA = R - 100, cR = R - 220, labW = cR - 70 - IX;
+    var tableH = 36 + rows.length * 36, cardH = 14 + tableH + 34;
+    card(ctx, X, y, CW, cardH);
+    var ty = y + 14;
+    var hf = fnt(11, 700);
+    txt(ctx, 'CHOICE', IX, ty + 20, hf, IC.muted);
+    txt(ctx, 'REQUESTED', cR, ty + 20, hf, IC.muted, 'right');
+    txt(ctx, 'ALLOCATED', cA, ty + 20, hf, IC.muted, 'right');
+    txt(ctx, 'LEFT', cL, ty + 20, hf, IC.muted, 'right');
+    ty += 36;
+    rows.forEach(function (r) {
+      hline(ctx, IX, R, ty);
+      var wgt = r.tot ? 800 : 600, d = r.r - r.a;
+      ctx.font = fnt(16, wgt);
+      txt(ctx, wrapText(ctx, r.label, labW, 1)[0], IX, ty + 24, fnt(16, wgt), IC.ink);
+      txt(ctx, String(r.r), cR, ty + 24, fnt(16, wgt), IC.ink, 'right');
+      txt(ctx, String(r.a), cA, ty + 24, fnt(16, wgt), IC.ink, 'right');
+      txt(ctx, String(d), cL, ty + 24, fnt(16, 800), d === 0 ? IC.ok : IC.bad, 'right');
+      ty += 36;
+    });
+    txt(ctx, 'Special meals: ' + spT + ' · Cart space: ' + spaceText(f), IX, ty + 22, fnt(13, 500), IC.muted);
+    y += cardH + 14;
+
+    /* carts table */
+    var cols = { cart: 132, std: 90, total: 86 };
+    var cx = { cart: IX };
+    cx.A = IX + cols.cart; cx.B = cx.A + cols.std; cx.C = cx.B + cols.std; cx.sp = cx.C + cols.std + 6;
+    cx.total = R - cols.total;
+    var spW = cx.total - cx.sp - 6;
+    ctx.font = hf;
+    var heads = KEYS.map(function (k) { return wrapText(ctx, ((f.choices[k].name || '').trim() || k).toUpperCase(), cols.std - 8, 3); });
+    var headLines = Math.max.apply(null, heads.map(function (h) { return h.length; }));
+    var headH = 18 + headLines * 14;
+
+    /* measure each cart row first so the card can be drawn behind it */
+    var cartRows = f.carts.map(function (c, i) {
+      ctx.font = fnt(13, 800);
+      var chips = c.specials.filter(function (s) { return toInt(s.qty) > 0; }).map(function (s) {
+        var label = ((s.name || '').trim().toUpperCase().slice(0, 2) || 'SP') + ' ' + toInt(s.qty);
+        return { label: label, w: ctx.measureText(label).width + 14 };
+      });
+      var lines = [], lw = 0;
+      chips.forEach(function (ch) {
+        if (!lines.length || lw + ch.w > spW) { lines.push([]); lw = 0; }
+        lines[lines.length - 1].push(ch); lw += ch.w + 5;
+      });
+      var rowsTxt = (c.rows || '').trim();
+      var nameH = rowsTxt ? 40 : 22, chipsH = lines.length ? lines.length * 28 - 4 : 22;
+      var note = (c.notes || '').trim(), noteLines = [];
+      if (note) { ctx.font = fnt(13, 400, 'italic'); noteLines = wrapText(ctx, '📝 ' + note, R - IX); }
+      return { c: c, i: i, lines: lines, rowsTxt: rowsTxt, h: Math.max(nameH, chipsH) + 22, noteLines: noteLines };
+    });
+    var bodyH = cartRows.reduce(function (s, r) { return s + r.h + (r.noteLines.length ? r.noteLines.length * 18 + 8 : 0); }, 0);
+    var cartCardH = 12 + headH + bodyH + 8;
+    card(ctx, X, y, CW, cartCardH);
+    ty = y + 12;
+    var hb = ty + headH - 10;
+    txt(ctx, 'CART', cx.cart, hb, hf, IC.muted);
+    KEYS.forEach(function (k, ki) {
+      var ls = heads[ki], mid = cx[k] + cols.std / 2;
+      ls.forEach(function (l, li) { txt(ctx, l, mid, hb - (ls.length - 1 - li) * 14, hf, IC.muted, 'center'); });
+    });
+    txt(ctx, 'SPECIAL', cx.sp, hb, hf, IC.muted);
+    txt(ctx, 'TOTAL', cx.total + cols.total / 2, hb, hf, IC.muted, 'center');
+    ty += headH;
+
+    cartRows.forEach(function (row) {
+      var c = row.c, mid = ty + row.h / 2;
+      hline(ctx, IX, R, ty);
+      var nm = cartLabel(c, row.i).toUpperCase();
+      ctx.font = fnt(17, 800);
+      nm = wrapText(ctx, nm, cols.cart - 8, 1)[0];
+      if (row.rowsTxt) {
+        txt(ctx, nm, cx.cart, mid - 3, fnt(17, 800), IC.ink);
+        ctx.font = fnt(12, 600);
+        txt(ctx, wrapText(ctx, 'Rows ' + row.rowsTxt, cols.cart - 8, 1)[0], cx.cart, mid + 15, fnt(12, 600), IC.accent);
+      } else {
+        txt(ctx, nm, cx.cart, mid + 6, fnt(17, 800), IC.ink);
+      }
+      KEYS.forEach(function (k) { txt(ctx, String(toInt(c.std[k])), cx[k] + cols.std / 2, mid + 7, fnt(19, 800), IC.ink, 'center'); });
+      if (row.lines.length) {
+        var cy = mid - (row.lines.length * 28 - 4) / 2;
+        row.lines.forEach(function (line) {
+          var lx = cx.sp;
+          line.forEach(function (ch) {
+            ctx.fillStyle = IC.spBg; rrect(ctx, lx, cy, ch.w, 24, 6); ctx.fill();
+            ctx.strokeStyle = IC.spLine; ctx.lineWidth = 1; ctx.stroke();
+            txt(ctx, ch.label, lx + 7, cy + 17, fnt(13, 800), IC.spInk);
+            lx += ch.w + 5;
+          });
+          cy += 28;
+        });
+      } else {
+        txt(ctx, '–', cx.sp, mid + 6, fnt(16, 400), IC.muted);
+      }
+      var tot = cartTotal(c), cp = capOf(c), bad = tot > cp, pt = tot + '/' + cp;
+      ctx.font = fnt(14, 800);
+      var pw = ctx.measureText(pt).width + 18, px = cx.total + cols.total / 2 - pw / 2;
+      ctx.fillStyle = bad ? IC.badBg : IC.okBg; rrect(ctx, px, mid - 13, pw, 26, 13); ctx.fill();
+      txt(ctx, pt, cx.total + cols.total / 2, mid + 5, fnt(14, 800), bad ? IC.bad : IC.ok, 'center');
+      ty += row.h;
+      if (row.noteLines.length) {
+        row.noteLines.forEach(function (l, li) { txt(ctx, l, IX, ty + 4 + li * 18, fnt(13, 400, 'italic'), IC.ink); });
+        ty += row.noteLines.length * 18 + 8;
+      }
+    });
+    y += cartCardH + 16;
+
+    var now = new Date();
+    var stamp = now.getDate() + ' ' + MONTHS[now.getMonth()] + ' ' + now.getFullYear() + ', ' +
+      ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2);
+    txt(ctx, 'Made with Crew Meal Manager · ' + stamp, W / 2, y + 6, fnt(12, 500), IC.muted, 'center');
+    return y + 26;
+  }
+
+  function summaryBlob(f) {
+    return new Promise(function (resolve, reject) {
+      var probe = document.createElement('canvas'); probe.width = probe.height = 1;
+      var H = Math.ceil(paintSummary(probe.getContext('2d'), f));
+      var s = Math.max(1, Math.min(2, Math.sqrt(16000000 / (IMG_W * H))));   /* stay under phone canvas limits */
+      var cv = document.createElement('canvas');
+      cv.width = Math.round(IMG_W * s); cv.height = Math.round(H * s);
+      var ctx = cv.getContext('2d'); ctx.scale(s, s);
+      paintSummary(ctx, f);
+      cv.toBlob(function (b) { if (b) resolve(b); else reject(new Error('Image failed')); }, 'image/png');
+    });
+  }
+  function imageName(f) {
+    var parts = [(f.flightNumber || 'Flight').replace(/[^A-Za-z0-9]/g, ''), f.flightDate || '', 'meals'].filter(Boolean);
+    return parts.join('-') + '.png';
+  }
+  function downloadBlob(blob, name) {
+    var url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+  function canShareImage() {
+    try { return !!(navigator.canShare && window.File && navigator.canShare({ files: [new File([''], 'x.png', { type: 'image/png' })] })); }
+    catch (e) { return false; }
+  }
+  function exportImage(f, share, btn) {
+    if (btn.disabled) return;
+    var label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Making image…';
+    function finish(msg) {
+      btn.textContent = msg || label;
+      setTimeout(function () { btn.textContent = label; btn.disabled = false; }, msg ? 1800 : 0);
+    }
+    summaryBlob(f).then(function (blob) {
+      var name = imageName(f);
+      if (!share) { downloadBlob(blob, name); finish('Downloaded ✓'); return; }
+      var file = new File([blob], name, { type: 'image/png' });
+      navigator.share({ files: [file], title: (f.flightNumber || 'Flight') + ' meal carts' }).then(function () { finish(); }, function (e) {
+        if (e && e.name === 'AbortError') { finish(); return; }
+        downloadBlob(blob, name); finish('Downloaded ✓');     /* sharing blocked: fall back to a download */
+      });
+    }).catch(function () { finish('Could not make image'); });
+  }
+
   function summaryHTML(f) {
     var t = totals(f), a = allocatedTotals(f.carts);
     var reqT = t.A + t.B + t.C, alT = a.A + a.B + a.C;
@@ -884,23 +1152,8 @@ function trimCart(cart) {
     h += '<div class="mode"><span class="dot' + (f.autoMode ? '' : ' off') + '"></span>' +
       (f.autoMode ? 'Automatic distribution is on' : 'Manual changes kept — automatic distribution paused') + '</div>';
 
-    var un = 0, ov = 0;
-    KEYS.forEach(function (k) { var d = t[k] - a[k]; if (d > 0) un += d; else ov -= d; });
-    if (ov > 0) {
-      h += '<div class="notice bad">' + ov + ' more standard meal' + (ov === 1 ? ' is' : 's are') + ' in carts than requested. Lower cart quantities or redistribute.</div>';
-    }
-    if (un > 0) {
-      var cap = f.carts.reduce(function (s, c) { return s + Math.max(0, capOf(c) - cartTotal(c)); }, 0);
-      if (f.autoMode || cap === 0) {
-        h += '<div class="notice bad">' + un + ' meal' + (un === 1 ? '' : 's') + ' unallocated — not enough cart space. Add carts or reduce quantities.</div>';
-      } else {
-        h += '<div class="notice warn">' + un + ' meal' + (un === 1 ? ' is' : 's are') + ' not in any cart yet. Add them manually or redistribute.</div>';
-      }
-    }
-    if (un === 0 && ov === 0 && reqT > 0) h += '<div class="notice ok">All ' + reqT + ' standard meals are allocated.</div>';
+    summaryNotices(f).forEach(function (n) { h += '<div class="notice ' + n.cls + '">' + esc(n.text) + '</div>'; });
     var spReq = toInt(f.spmlTotal), spLeft = spReq - spT;
-    if (spReq > 0 && spLeft > 0) h += '<div class="notice warn">' + spLeft + ' special meal' + (spLeft === 1 ? ' is' : 's are') + ' not in a cart yet. Add ' + (spLeft === 1 ? 'it' : 'them') + ' in the carts below.</div>';
-    if (spReq > 0 && spLeft < 0) h += '<div class="notice bad">' + (-spLeft) + ' more special meal' + (spLeft === -1 ? ' is' : 's are') + ' in carts than the SPML total (' + spReq + ').</div>';
 
     h += '<div class="card"><table class="sum"><tr><th>Choice</th><th>Requested</th><th>Allocated</th><th>Left</th></tr>';
     KEYS.forEach(function (k) {
@@ -1102,6 +1355,7 @@ function trimCart(cart) {
       return;
     }
     if (act === 'addsp') { openSpPicker(+b.dataset.ci); return; }
+    if (act === 'dlimg' || act === 'shareimg') { exportImage(f, act === 'shareimg', b); return; }
     if (act === 'done') {
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
       f.done = true; touch(f);
