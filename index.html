@@ -1366,7 +1366,7 @@ function trimCart(cart) {
       else go();
       return;
     }
-    if (act === 'addsp') { openSpMenu(+b.dataset.ci, b); return; }
+    if (act === 'addsp') { openSpPicker(+b.dataset.ci); return; }
     if (act === 'dlimg' || act === 'shareimg') { exportImage(f, act === 'shareimg', b); return; }
     if (act === 'done') {
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -1404,11 +1404,12 @@ function trimCart(cart) {
     cc.specials[si].qty = Math.min(1, specialMax(cc, si));
     if (f.autoMode) autoDistribute(f); else trimCart(cc);
     touch(f); redrawCart(f, ci);
-    if (other) { var mi = document.querySelector('#cart-' + ci + ' input[data-f="spn"][data-si="' + si + '"]'); if (mi) mi.focus(); }
+    if (other) { var mi = document.querySelector('#cart-' + ci + ' input[data-f="spn"][data-si="' + si + '"]'); if (mi) mi.focus(); return; }
+    openQtyMenu(ci, si, code);
   });
 
-  /* Special meal popup list: tap + Special Meal → pick a meal → the list switches to the quantity,
-     with 1 already ticked. Tap a number to change it; tapping outside keeps 1. */
+  /* Quantity popup list: after a meal is picked, a phone-style list of numbers opens with 1 ticked.
+     Tap a number to change it; tapping outside keeps 1. */
   var spMenu = document.getElementById('spmenu'), spMenuList = document.getElementById('spmenu-list');
   var spm = null; /* { ci, anchor, code, si } */
   function placeSpMenu() {
@@ -1421,13 +1422,11 @@ function trimCart(cart) {
     else { h = Math.min(natural, above - 6); spMenuList.style.top = (r.top - 6 - h) + 'px'; }
     spMenuList.style.maxHeight = h + 'px';
   }
-  function openSpMenu(ci, anchor) {
-    var f = flight(); if (!f || !f.carts[ci]) return;
-    spm = { ci: ci, anchor: anchor, code: '', si: -1 };
-    spMenuList.innerHTML = '<div class="mh">Special meal</div>' +
-      SP_NAMES.map(function (n) { return '<button type="button" data-m="' + n + '">' + n + '</button>'; }).join('') +
-      '<button type="button" class="muted" data-m="__other">Other (type it)…</button>';
-    spMenu.hidden = false; spMenuList.scrollTop = 0; placeSpMenu();
+  function openQtyMenu(ci, si, code) {
+    var anchor = document.querySelector('#cart-' + ci + ' select[data-f="spqsel"][data-si="' + si + '"]');
+    if (!anchor) return;
+    spm = { ci: ci, anchor: anchor, code: code, si: si };
+    spMenu.hidden = false; showQtyMenu();
   }
   function closeSpMenu() { spMenu.hidden = true; spm = null; }
   function showQtyMenu() {
@@ -1440,23 +1439,7 @@ function trimCart(cart) {
     if (!spm) return;
     var f = flight(), c = f && f.carts[spm.ci];
     if (e.target === spMenu || !c) return closeSpMenu();   /* tapped outside: keep what's there (1) */
-    var mb = e.target.closest('[data-m]'), qb = e.target.closest('[data-q]');
-    if (mb) {
-      var code = mb.dataset.m, other = code === '__other', ci = spm.ci;
-      c.specials.push({ id: uid('s'), name: other ? '' : code, manualName: other, qty: 0 });
-      var si = c.specials.length - 1;
-      c.specials[si].qty = Math.min(1, specialMax(c, si));
-      if (f.autoMode) autoDistribute(f); else trimCart(c);
-      touch(f); redrawCart(f, ci);
-      if (other) {
-        closeSpMenu();
-        var mi = document.querySelector('#cart-' + ci + ' input[data-f="spn"][data-si="' + si + '"]'); if (mi) mi.focus();
-        return;
-      }
-      spm.code = code; spm.si = si;
-      spm.anchor = document.querySelector('#cart-' + ci + ' select[data-f="spqsel"][data-si="' + si + '"]') || spm.anchor;
-      showQtyMenu(); return;
-    }
+    var qb = e.target.closest('[data-q]');
     if (qb) {
       var sp = c.specials[spm.si];
       sp.manualQty = false; sp.qty = Math.min(toInt(qb.dataset.q), specialMax(c, spm.si));
