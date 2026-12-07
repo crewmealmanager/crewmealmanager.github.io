@@ -137,15 +137,16 @@
   .spgrid button{min-height:46px;border-radius:10px;border:1px solid #cfd5dc;background:#fff;color:var(--ink);font:inherit;font-size:16px;font-weight:800;letter-spacing:.03em;cursor:pointer}
   .spgrid button:active{background:var(--ok-bg)}
   .spgrid button.other{grid-column:1/-1;font-weight:700;font-size:15px;color:var(--muted)}
-  .spgrid .sptile{border:1px solid #cfd5dc;border-radius:10px;background:#fff;display:flex;flex-direction:column;overflow:hidden}
-  .spgrid .sptile button.code{flex:1;border:0;border-radius:0;min-height:46px;background:transparent}
-  .spgrid .sptile.on{border:2px solid var(--ok);background:var(--ok-bg)}
-  .spgrid .sptile.on button.code{min-height:34px;color:var(--ok)}
-  .spgrid .stepper{display:flex;align-items:center;justify-content:space-between;gap:2px;padding:0 4px 6px}
-  .spgrid .stepper button{min-height:32px;width:32px;padding:0;border-radius:8px;border:1px solid var(--ok);background:#fff;color:var(--ok);font-size:20px;font-weight:800;line-height:1}
-  .spgrid .stepper button:disabled{opacity:.35}
-  .spgrid .stepper b{font-size:18px;min-width:22px;text-align:center}
-  .sp-note{font-size:13px;color:var(--muted);margin:-6px 0 10px}
+  /* Popup list for special meals, styled like the phone's own dropdown */
+  .spmenu-back{position:fixed;inset:0;z-index:20;background:transparent}
+  .spmenu-back[hidden]{display:none}
+  .spmenu{position:fixed;width:230px;max-width:calc(100vw - 24px);background:rgba(28,28,30,.97);color:#fff;border-radius:22px;box-shadow:0 12px 40px rgba(0,0,0,.35);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:6px 0}
+  .spmenu .mh{padding:10px 18px 8px 44px;font-size:13px;color:rgba(255,255,255,.55);font-weight:600;border-bottom:1px solid rgba(255,255,255,.12);margin-bottom:4px}
+  .spmenu button{display:flex;align-items:center;width:100%;background:none;border:0;color:#fff;font:inherit;font-size:18px;text-align:left;padding:11px 18px 11px 44px;position:relative;cursor:pointer}
+  .spmenu button:active{background:rgba(255,255,255,.12)}
+  .spmenu button.chk:before{content:"✓";position:absolute;left:17px;font-weight:700}
+  .spmenu button.muted{color:rgba(255,255,255,.6);font-size:16px}
+  .spmenu button:disabled{color:rgba(255,255,255,.3)}
   .sp-row .spfixed{flex:1;min-width:0;font-weight:800;font-size:16px;letter-spacing:.03em}
   /* two carts side by side */
   #carts{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start}
@@ -209,15 +210,13 @@
   </div>
 </div>
 
+<div class="spmenu-back" id="spmenu" hidden><div class="spmenu" id="spmenu-list" role="listbox"></div></div>
+
 <div class="dlg-back" id="sppick" hidden>
   <div class="dlg" role="dialog" aria-modal="true" aria-label="Choose special meal">
-    <p class="sp-title">Choose special meals</p>
-    <p class="sp-note" id="sp-note"></p>
+    <p class="sp-title">Choose special meal</p>
     <div class="spgrid" id="spgrid"></div>
-    <div class="grid2">
-      <button class="btn ghost small" id="sp-cancel">Cancel</button>
-      <button class="btn small" id="sp-add" disabled>Add</button>
-    </div>
+    <button class="btn ghost small" id="sp-cancel">Cancel</button>
   </div>
 </div>
 
@@ -1367,7 +1366,7 @@ function trimCart(cart) {
       else go();
       return;
     }
-    if (act === 'addsp') { openSpPicker(+b.dataset.ci); return; }
+    if (act === 'addsp') { openSpMenu(+b.dataset.ci, b); return; }
     if (act === 'dlimg' || act === 'shareimg') { exportImage(f, act === 'shareimg', b); return; }
     if (act === 'done') {
       if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -1387,71 +1386,86 @@ function trimCart(cart) {
     }
   });
 
-  /* Special meal picker: tapping + Special Meal opens the list. Tapping a code selects it with quantity 1;
-     − / + change the quantity (− at 1 unselects). Pick as many codes as needed, then Add puts them all in the cart. */
-  var spPick = document.getElementById('sppick'), spGrid = document.getElementById('spgrid'), spPickCi = -1, spSel = {};
-  var spAddBtn = document.getElementById('sp-add'), spNote = document.getElementById('sp-note');
-  function spRoom() {
-    var f = flight(), c = f && f.carts[spPickCi]; if (!c) return 0;
-    return Math.max(0, capOf(c) - specialsTotal(c));
-  }
-  function spPicked() { return SP_NAMES.reduce(function (t, n) { return t + (spSel[n] || 0); }, 0); }
-  function drawSpPicker() {
-    var left = spRoom() - spPicked();
-    spGrid.innerHTML = SP_NAMES.map(function (n) {
-      var q = spSel[n] || 0;
-      if (!q) return '<div class="sptile"><button type="button" class="code" data-sp="' + n + '"' + (left <= 0 ? ' disabled' : '') + '>' + n + '</button></div>';
-      return '<div class="sptile on"><button type="button" class="code" data-sp="' + n + '">' + n + '</button>' +
-        '<div class="stepper"><button type="button" data-spm="' + n + '" aria-label="Less ' + n + '">−</button><b>' + q + '</b>' +
-        '<button type="button" data-spp="' + n + '" aria-label="More ' + n + '"' + (left <= 0 ? ' disabled' : '') + '>+</button></div></div>';
-    }).join('') + '<button type="button" class="other" data-sp="__other">Other (type it)…</button>';
-    var picked = spPicked(), room = spRoom();
-    spNote.textContent = room <= 0 ? 'No room left for more special meals in this cart.'
-      : picked ? picked + ' selected · ' + left + ' more can fit' : 'Tap a meal to add 1. Tap more meals to add them too.';
-    spAddBtn.disabled = !picked;
-    spAddBtn.textContent = picked ? 'Add ' + picked : 'Add';
-  }
-  function openSpPicker(ci) { spPickCi = ci; spSel = {}; drawSpPicker(); spPick.hidden = false; }
-  function closeSpPicker() { spPick.hidden = true; spPickCi = -1; spSel = {}; }
+  /* Special meal picker: tapping + Special Meal opens the list; tapping a code adds it to the cart. */
+  var spPick = document.getElementById('sppick'), spGrid = document.getElementById('spgrid'), spPickCi = -1;
+  spGrid.innerHTML = SP_NAMES.map(function (n) { return '<button type="button" data-sp="' + n + '">' + n + '</button>'; }).join('') +
+    '<button type="button" class="other" data-sp="__other">Other (type it)…</button>';
+  function openSpPicker(ci) { spPickCi = ci; spPick.hidden = false; }
+  function closeSpPicker() { spPick.hidden = true; spPickCi = -1; }
   document.getElementById('sp-cancel').onclick = closeSpPicker;
-  spAddBtn.onclick = function () {
-    var f = flight(), ci = spPickCi, cc = f && f.carts[ci];
-    var sel = spSel; closeSpPicker();
-    if (!cc) return;
-    SP_NAMES.forEach(function (code) {
-      var q = sel[code] || 0; if (!q) return;
-      var ex = cc.specials.filter(function (x) { return !x.manualName && (x.name || '').toUpperCase() === code; })[0];
-      if (ex) { ex.manualQty = false; ex.qty = toInt(ex.qty) + q; }
-      else cc.specials.push({ id: uid('s'), name: code, manualName: false, qty: q });
-    });
-    if (f.autoMode) autoDistribute(f); else trimCart(cc);
-    touch(f); redrawCart(f, ci);
-  };
   spPick.addEventListener('click', function (e) {
     if (e.target === spPick) return closeSpPicker();
-    var left = spRoom() - spPicked();
-    var m = e.target.closest('[data-spm]'), pl = e.target.closest('[data-spp]');
-    if (m) { var mn = m.dataset.spm; spSel[mn] = (spSel[mn] || 0) - 1; if (spSel[mn] <= 0) delete spSel[mn]; drawSpPicker(); return; }
-    if (pl) { if (left > 0) spSel[pl.dataset.spp] = (spSel[pl.dataset.spp] || 0) + 1; drawSpPicker(); return; }
     var b = e.target.closest('[data-sp]'); if (!b) return;
-    var code = b.dataset.sp;
-    if (code !== '__other') {
-      if (!spSel[code] && left > 0) spSel[code] = 1;
-      drawSpPicker(); return;
-    }
-    /* Other (type it): add what's selected so far, plus one row to type a code into. */
-    var f = flight(), ci = spPickCi, cc = f && f.carts[ci];
-    if (!cc) return closeSpPicker();
-    var hadPicked = spPicked() > 0;
-    if (hadPicked) spAddBtn.onclick();
-    else closeSpPicker();
-    cc.specials.push({ id: uid('s'), name: '', manualName: true, qty: 0 });
+    var f = flight(), ci = spPickCi; closeSpPicker();
+    if (!f || !f.carts[ci]) return;
+    var cc = f.carts[ci], code = b.dataset.sp, other = code === '__other';
+    cc.specials.push({ id: uid('s'), name: other ? '' : code, manualName: other, qty: 0 });
     var si = cc.specials.length - 1;
     cc.specials[si].qty = Math.min(1, specialMax(cc, si));
     if (f.autoMode) autoDistribute(f); else trimCart(cc);
     touch(f); redrawCart(f, ci);
-    var mi = document.querySelector('#cart-' + ci + ' input[data-f="spn"][data-si="' + si + '"]'); if (mi) mi.focus();
+    if (other) { var mi = document.querySelector('#cart-' + ci + ' input[data-f="spn"][data-si="' + si + '"]'); if (mi) mi.focus(); }
   });
+
+  /* Special meal popup list: tap + Special Meal → pick a meal → the list switches to the quantity,
+     with 1 already ticked. Tap a number to change it; tapping outside keeps 1. */
+  var spMenu = document.getElementById('spmenu'), spMenuList = document.getElementById('spmenu-list');
+  var spm = null; /* { ci, anchor, code, si } */
+  function placeSpMenu() {
+    var r = spm.anchor.getBoundingClientRect(), vh = window.innerHeight, vw = window.innerWidth, m = 12;
+    var w = Math.min(230, vw - 24), left = Math.min(Math.max(m, r.left), vw - w - m);
+    var below = vh - r.bottom - m, above = r.top - m, h;
+    spMenuList.style.left = left + 'px'; spMenuList.style.maxHeight = '';
+    var natural = spMenuList.scrollHeight;
+    if (below >= Math.min(natural, 320) || below >= above) { h = Math.min(natural, below - 6); spMenuList.style.top = (r.bottom + 6) + 'px'; }
+    else { h = Math.min(natural, above - 6); spMenuList.style.top = (r.top - 6 - h) + 'px'; }
+    spMenuList.style.maxHeight = h + 'px';
+  }
+  function openSpMenu(ci, anchor) {
+    var f = flight(); if (!f || !f.carts[ci]) return;
+    spm = { ci: ci, anchor: anchor, code: '', si: -1 };
+    spMenuList.innerHTML = '<div class="mh">Special meal</div>' +
+      SP_NAMES.map(function (n) { return '<button type="button" data-m="' + n + '">' + n + '</button>'; }).join('') +
+      '<button type="button" class="muted" data-m="__other">Other (type it)…</button>';
+    spMenu.hidden = false; spMenuList.scrollTop = 0; placeSpMenu();
+  }
+  function closeSpMenu() { spMenu.hidden = true; spm = null; }
+  function showQtyMenu() {
+    var f = flight(), c = f.carts[spm.ci], q = toInt(c.specials[spm.si].qty), max = specialMax(c, spm.si), h = '';
+    for (var n = 1; n <= Math.max(1, max); n++) h += '<button type="button" data-q="' + n + '"' + (n === q ? ' class="chk"' : '') + '>' + n + '</button>';
+    spMenuList.innerHTML = '<div class="mh">' + esc(spm.code) + ' · how many?</div>' + h;
+    spMenuList.scrollTop = 0; placeSpMenu();
+  }
+  spMenu.addEventListener('click', function (e) {
+    if (!spm) return;
+    var f = flight(), c = f && f.carts[spm.ci];
+    if (e.target === spMenu || !c) return closeSpMenu();   /* tapped outside: keep what's there (1) */
+    var mb = e.target.closest('[data-m]'), qb = e.target.closest('[data-q]');
+    if (mb) {
+      var code = mb.dataset.m, other = code === '__other', ci = spm.ci;
+      c.specials.push({ id: uid('s'), name: other ? '' : code, manualName: other, qty: 0 });
+      var si = c.specials.length - 1;
+      c.specials[si].qty = Math.min(1, specialMax(c, si));
+      if (f.autoMode) autoDistribute(f); else trimCart(c);
+      touch(f); redrawCart(f, ci);
+      if (other) {
+        closeSpMenu();
+        var mi = document.querySelector('#cart-' + ci + ' input[data-f="spn"][data-si="' + si + '"]'); if (mi) mi.focus();
+        return;
+      }
+      spm.code = code; spm.si = si;
+      spm.anchor = document.querySelector('#cart-' + ci + ' select[data-f="spqsel"][data-si="' + si + '"]') || spm.anchor;
+      showQtyMenu(); return;
+    }
+    if (qb) {
+      var sp = c.specials[spm.si];
+      sp.manualQty = false; sp.qty = Math.min(toInt(qb.dataset.q), specialMax(c, spm.si));
+      if (f.autoMode) autoDistribute(f); else trimCart(c);
+      var cci = spm.ci; closeSpMenu();
+      touch(f); redrawCart(f, cci);
+    }
+  });
+  window.addEventListener('resize', function () { if (spm) placeSpMenu(); });
 
   function redrawCartHeads(f, focusCi) {
     f.carts.forEach(function (c, i) {
