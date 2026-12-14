@@ -89,6 +89,9 @@
   table.ct td.sp{line-height:1.9}
   .spc{display:inline-block;background:#fff1d6;color:#8a4b00;border:1px solid #f3c77a;border-radius:6px;padding:0 5px;margin:1px 3px 1px 0;font-size:12px;font-weight:800;line-height:1.5;white-space:nowrap}
   table.ct .none{color:var(--muted);font-weight:400}
+  .spbd{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+  .spbd .sub2{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700;margin-bottom:5px}
+  .spbd .spc{font-size:14px;padding:2px 8px;margin:2px 4px 2px 0}
   table.ct .pill{font-size:11px;padding:2px 6px}
   table.ct .nt{font-size:12px;font-weight:400;font-style:italic;white-space:pre-wrap;word-break:break-word}
   .cs:first-child{border-top:0;padding-top:0}
@@ -893,6 +896,25 @@ function trimCart(cart) {
     return h;
   }
 
+  /* Total of each special meal code across all carts, e.g. AVML 12, VJML 5. */
+  function specialBreakdown(f) {
+    var m = {};
+    f.carts.forEach(function (c) {
+      c.specials.forEach(function (s) {
+        var q = toInt(s.qty); if (q <= 0) return;
+        var n = (s.name || '').trim().toUpperCase() || 'NO CODE';
+        m[n] = (m[n] || 0) + q;
+      });
+    });
+    return Object.keys(m).sort(function (a, b) {
+      var ia = SP_NAMES.indexOf(a), ib = SP_NAMES.indexOf(b);
+      if (a === 'NO CODE') return 1; if (b === 'NO CODE') return -1;
+      if (ia >= 0 && ib >= 0) return ia - ib;
+      if (ia >= 0) return -1; if (ib >= 0) return 1;
+      return a < b ? -1 : 1;
+    }).map(function (n) { return { name: n, qty: m[n] }; });
+  }
+
   /* Status messages for the summary, shared by the screen and the downloadable image. */
   function summaryNotices(f) {
     var t = totals(f), a = allocatedTotals(f.carts), out = [];
@@ -997,7 +1019,18 @@ function trimCart(cart) {
     var rT = 0, aT = 0; rows.forEach(function (r) { rT += r.r; aT += r.a; });
     rows.push({ label: 'Total', r: rT, a: aT, tot: true });
     var IX = X + 18, R = X + CW - 18, cL = R, cA = R - 100, cR = R - 220, labW = cR - 70 - IX;
-    var tableH = 36 + rows.length * 36, cardH = 14 + tableH + 34;
+    var bd = specialBreakdown(f), bdLines = [];
+    if (bd.length) {
+      ctx.font = fnt(15, 800);
+      var bw = 0;
+      bd.forEach(function (x) {
+        var lab = x.name + ' ' + x.qty, w = ctx.measureText(lab).width + 18;
+        if (!bdLines.length || bw + w > R - IX) { bdLines.push([]); bw = 0; }
+        bdLines[bdLines.length - 1].push({ label: lab, w: w }); bw += w + 6;
+      });
+    }
+    var bdH = bdLines.length ? 46 + bdLines.length * 34 : 0;
+    var tableH = 36 + rows.length * 36, cardH = 14 + tableH + 34 + bdH;
     card(ctx, X, y, CW, cardH);
     var ty = y + 14;
     var hf = fnt(11, 700);
@@ -1017,6 +1050,22 @@ function trimCart(cart) {
       ty += 36;
     });
     txt(ctx, 'Special meals: ' + spT + ' · Cart space: ' + spaceText(f), IX, ty + 22, fnt(13, 500), IC.muted);
+    if (bdLines.length) {
+      ty += 34 + 8;
+      hline(ctx, IX, R, ty);
+      txt(ctx, 'SPECIAL MEALS BY TYPE', IX, ty + 22, hf, IC.muted);
+      var by = ty + 32;
+      bdLines.forEach(function (line) {
+        var lx = IX;
+        line.forEach(function (ch) {
+          ctx.fillStyle = IC.spBg; rrect(ctx, lx, by, ch.w, 28, 7); ctx.fill();
+          ctx.strokeStyle = IC.spLine; ctx.lineWidth = 1; ctx.stroke();
+          txt(ctx, ch.label, lx + 9, by + 20, fnt(15, 800), IC.spInk);
+          lx += ch.w + 6;
+        });
+        by += 34;
+      });
+    }
     y += cardH + 14;
 
     /* carts table */
@@ -1175,7 +1224,14 @@ function trimCart(cart) {
     var showSp = spReq > 0 || spT > 0, rT = reqT + (showSp ? spReq : 0), aT = alT + (showSp ? spT : 0);
     if (showSp) h += '<tr><td>SPML</td><td>' + spReq + '</td><td>' + spT + '</td><td class="' + (spLeft === 0 ? 'green' : 'red') + '">' + spLeft + '</td></tr>';
     h += '<tr class="tot"><td>Total</td><td>' + rT + '</td><td>' + aT + '</td><td class="' + (rT === aT ? 'green' : 'red') + '">' + (rT - aT) + '</td></tr></table>' +
-      '<p class="hint">Special meals: ' + spT + ' · Cart space: ' + spaceText(f) + '</p></div>';
+      '<p class="hint">Special meals: ' + spT + ' · Cart space: ' + spaceText(f) + '</p>';
+    var bd = specialBreakdown(f);
+    if (bd.length) {
+      h += '<div class="spbd"><div class="sub2">Special meals by type</div>';
+      bd.forEach(function (x) { h += '<span class="spc">' + esc(x.name) + ' ' + x.qty + '</span>'; });
+      h += '</div>';
+    }
+    h += '</div>';
 
     h += '<div class="card ctw"><table class="ct"><thead><tr><th>Cart</th>';
     KEYS.forEach(function (k) { h += '<th class="n">' + esc((f.choices[k].name || '').trim() || k) + '</th>'; });
